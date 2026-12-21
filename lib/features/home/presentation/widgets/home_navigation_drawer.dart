@@ -13,6 +13,8 @@ import '../../../folders/presentation/folders_screen.dart';
 import '../../../tags/presentation/tags_screen.dart';
 import '../../../backup/presentation/backup_restore_screen.dart';
 import '../../../reminders/presentation/reminder_management_screen.dart';
+import '../../../updates/models/app_update_info.dart';
+import '../../../updates/providers/update_provider.dart';
 
 class HomeNavigationDrawer extends ConsumerWidget {
   const HomeNavigationDrawer({super.key});
@@ -403,6 +405,47 @@ class HomeNavigationDrawer extends ConsumerWidget {
                     },
                     isDark: isDark,
                   ),
+                  _buildDrawerItem(
+                    context: context,
+                    icon: Icons.system_update_rounded,
+                    label: 'Check for Updates',
+                    isSelected: false,
+                    onTap: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final notifier = ref.read(updateProvider.notifier);
+                      Navigator.pop(context);
+
+                      messenger.showSnackBar(
+                        const SnackBar(
+                          content: Text('Checking GitHub for updates...'),
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+
+                      final result = await notifier.checkForUpdates(manual: true);
+                      if (result == null) return;
+
+                      messenger.hideCurrentSnackBar();
+                      if (result.status == UpdateCheckStatus.upToDate) {
+                        final ver =
+                            result.updateInfo?.currentVersion ?? AppConstants.appVersion;
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text('NoteFlow v$ver is up to date.'),
+                          ),
+                        );
+                      } else if (result.status == UpdateCheckStatus.error) {
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              result.errorMessage ?? 'Unable to check for updates.',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                    isDark: isDark,
+                  ),
                 ],
               ),
             ),
@@ -427,7 +470,7 @@ class HomeNavigationDrawer extends ConsumerWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'NoteFlow v${AppConstants.appVersion}',
+                    'NoteFlow v${ref.watch(updateProvider.select((s) => s.installedVersion))}',
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
@@ -435,7 +478,7 @@ class HomeNavigationDrawer extends ConsumerWidget {
                     ),
                   ),
                   Text(
-                    '100% Offline',
+                    'GitHub Updates',
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w500,

@@ -18,6 +18,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
 import com.noteflow.app.reminders.NotificationActionReceiver
 import com.noteflow.app.reminders.ReminderManager
+import com.noteflow.app.updates.AppUpdateManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -36,6 +37,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val NATIVE_CHANNEL = "com.noteflow.app/native"
     private val REMINDERS_CHANNEL = "com.noteflow.app/reminders"
     private val ATTACHMENTS_CHANNEL = "com.noteflow.app/attachments"
+    private val UPDATES_CHANNEL = "com.noteflow.app/updates"
 
     private var photoPickerLauncher: ActivityResultLauncher<PickVisualMediaRequest>? = null
     private var docPickerLauncher: ActivityResultLauncher<Array<String>>? = null
@@ -76,6 +78,8 @@ class MainActivity : FlutterFragmentActivity() {
         pruneStaleStagingFiles()
         // Prune stale sharing cache files older than 24 hours on cold boot
         pruneSharingCache()
+        // Prune stale downloaded update APKs on cold boot
+        AppUpdateManager.pruneUpdatesCache(this)
     }
 
     override fun onResume() {
@@ -95,7 +99,7 @@ class MainActivity : FlutterFragmentActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NATIVE_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "getAppVersion" -> {
-                    result.success("1.8.1")
+                    result.success(AppUpdateManager.getInstalledVersionName(this))
                 }
                 "getDeviceInfo" -> {
                     val info = mapOf(
@@ -405,6 +409,91 @@ class MainActivity : FlutterFragmentActivity() {
                         result.error("SECURITY_VIOLATION", e.message, null)
                     } catch (e: Exception) {
                         result.error("SHARE_FAILED", "Failed to share attachment: ${e.message}", null)
+                    }
+                }
+
+                else -> {
+                    result.notImplemented()
+                }
+            }
+        }
+
+        // In-app GitHub update platform channel
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATES_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getInstalledAppInfo" -> {
+                    try {
+                        result.success(AppUpdateManager.getInstalledAppInfo(this))
+                    } catch (e: Exception) {
+                        result.error("INFO_ERROR", "Failed to read installed app info: ${e.message}", null)
+                    }
+                }
+
+                "canInstallPackages" -> {
+                    result.success(AppUpdateManager.canInstallPackages(this))
+                }
+
+                "openInstallPermissionSettings" -> {
+                    try {
+                        result.success(AppUpdateManager.openInstallPermissionSettings(this))
+                    } catch (e: Exception) {
+                        result.error("SETTINGS_ERROR", "Failed to open install permission settings: ${e.message}", null)
+                    }
+                }
+
+                "installApk" -> {
+                    val filePath = call.argument<String>("filePath")
+                    val expectedSha256 = call.argument<String>("expectedSha256")
+
+                    if (filePath.isNullOrBlank()) {
+                        result.error("INVALID_ARGUMENT", "filePath is required", null)
+                        return@setMethodCallHandler
+                    }
+
+                    CoroutineScope(Dispatchers.Main).launch {
+                        val installResult = withContext(Dispatchers.IO) {
+                            AppUpdateManager.verifyAndInstallApk(this@MainActivity, filePath, expectedSha256)
+                        }
+                        when (installResult) {
+                            is AppUpdateManager.InstallResult.Launched -> {
+                                result.success("launched")
+                            }
+                            is AppUpdateManager.InstallResult.PermissionRequired -> {
+                                result.success("permission_required")
+                            }
+                            is AppUpdateManager.InstallResult.Error -> {
+                                result.error(installResult.code, installResult.message, null)
+                            }
+                        }
+                    }
+                }
+
+                "openUrl" -> {
+                    val url = call.argument<String>("url")
+                    if (url.isNullOrBlank()) {
+                        result.error("INVALID_ARGUMENT", "url is required", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val opened = AppUpdateManager.openHttpsUrl(this, url)
+                        if (opened) {
+                            result.success(true)
+                        } else {
+                            result.error("INVALID_URL", "Only HTTPS URLs are allowed", null)
+                        }
+                    } catch (e: ActivityNotFoundException) {
+                        result.error("NO_ACTIVITY", "No browser application found", null)
+                    } catch (e: Exception) {
+                        result.error("OPEN_FAILED", "Failed to open URL: ${e.message}", null)
+                    }
+                }
+
+                "clearUpdatesCache" -> {
+                    try {
+                        AppUpdateManager.clearUpdatesCache(this)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("CACHE_ERROR", "Failed to clear updates cache: ${e.message}", null)
                     }
                 }
 

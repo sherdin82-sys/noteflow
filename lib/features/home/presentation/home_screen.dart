@@ -27,6 +27,7 @@ import '../../tags/presentation/widgets/tag_dialog.dart';
 import '../../backup/presentation/backup_restore_screen.dart';
 import '../../reminders/presentation/reminder_management_screen.dart';
 import '../../reminders/services/reminder_native_bridge.dart';
+import '../../updates/providers/update_provider.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -103,6 +104,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   void _dispatchNotificationPayload(Map<String, dynamic> payload) {
+    if (ref.read(updateProvider).isForceUpdateBlocking) {
+      return;
+    }
+
     if (payload['action'] == 'open_overdue' || payload['initialTabIndex'] != null) {
       final tabIndex = (payload['initialTabIndex'] as num?)?.toInt() ?? 2;
       _navigateToReminders(initialTabIndex: tabIndex);

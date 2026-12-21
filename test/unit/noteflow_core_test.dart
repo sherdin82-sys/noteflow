@@ -21,6 +21,8 @@ import '../../lib/features/attachments/services/attachment_picker_service.dart';
 import '../../lib/features/reminders/services/reminder_service.dart';
 import '../../lib/features/reminders/services/reminder_scheduler.dart';
 import '../../lib/features/reminders/services/reminder_action_coordinator.dart';
+import '../../lib/features/updates/models/app_update_info.dart';
+import '../../lib/features/updates/services/github_update_service.dart';
 import 'package:archive/archive.dart';
 
 class TestMockReminderScheduler implements ReminderScheduler {
@@ -9401,8 +9403,435 @@ Future<void> main() async {
     } catch (_) {}
   }
 
+  // --- Suite 44: GitHub Forced Update Checker & Safe APK Downloader ---
   stdout.writeln(
-      'ALL NOTEFLOW TESTS PASSED! (692/692 Assertions across 43 Suites) ✓');
+      '\nRunning Suite 44: GitHub Forced Update Checker & Safe APK Downloader (20 Checks)...');
+
+  // Check 1: AppVersion parses standard, prefixed, build-tagged, and 2-part versions
+  final v1 = AppVersion.tryParse('v1.8.1');
+  final v2 = AppVersion.tryParse('1.8.1+31');
+  final v3 = AppVersion.tryParse('V2.0');
+  expect(
+    v1 != null &&
+        v1.major == 1 &&
+        v1.minor == 8 &&
+        v1.patch == 1 &&
+        v1.prerelease == null &&
+        v2 != null &&
+        v2.compareTo(v1) == 0 &&
+        v3 != null &&
+        v3.major == 2 &&
+        v3.minor == 0 &&
+        v3.patch == 0,
+    'Suite 44 Check 1: AppVersion parses v-prefix, build metadata, and 2-part versions',
+  );
+
+  // Check 2: AppVersion rejects invalid version strings
+  expect(
+    AppVersion.tryParse('') == null &&
+        AppVersion.tryParse('latest') == null &&
+        AppVersion.tryParse('1.2.3.4') == null &&
+        AppVersion.tryParse('v-1.0.0') == null,
+    'Suite 44 Check 2: AppVersion rejects malformed version strings',
+  );
+
+  // Check 3: Numeric semantic comparison handles multi-digit minors (1.10.0 > 1.9.0)
+  expect(
+    AppVersion.tryParse('1.10.0')!.isNewerThan(AppVersion.tryParse('1.9.9')!) &&
+        AppVersion.tryParse('2.0.0')!.isNewerThan(AppVersion.tryParse('1.99.99')!) &&
+        !AppVersion.tryParse('1.8.1')!.isNewerThan(AppVersion.tryParse('1.8.1')!) &&
+        !AppVersion.tryParse('1.8.0')!.isNewerThan(AppVersion.tryParse('1.8.1')!),
+    'Suite 44 Check 3: AppVersion compares major/minor/patch numerically',
+  );
+
+  // Check 4: Stable release is newer than matching prerelease, and prereleases compare numerically
+  expect(
+    AppVersion.tryParse('1.9.0')!.isNewerThan(AppVersion.tryParse('1.9.0-beta.2')!) &&
+        AppVersion.tryParse('1.9.0-beta.10')!
+            .isNewerThan(AppVersion.tryParse('1.9.0-beta.2')!) &&
+        !AppVersion.tryParse('1.9.0-rc.1')!.isNewerThan(AppVersion.tryParse('1.9.0')!),
+    'Suite 44 Check 4: AppVersion orders prereleases below stable release',
+  );
+
+  // Check 5: URL allowlist accepts official GitHub HTTPS URLs only
+  expect(
+    GitHubUpdateService.isAllowedUpdateUrl(
+            'https://api.github.com/repos/sherdin82-sys/noteflow/releases/latest') &&
+        GitHubUpdateService.isAllowedUpdateUrl(
+            'https://github.com/sherdin82-sys/noteflow/releases/download/v1.9.0/app-arm64-v8a-release.apk') &&
+        GitHubUpdateService.isAllowedUpdateUrl(
+            'https://objects.githubusercontent.com/github-production-release-asset/12345'),
+    'Suite 44 Check 5: isAllowedUpdateUrl accepts official GitHub HTTPS URLs',
+  );
+
+  // Check 6: URL allowlist rejects HTTP, spoofed hosts, and non-GitHub URLs
+  expect(
+    !GitHubUpdateService.isAllowedUpdateUrl(
+            'http://github.com/sherdin82-sys/noteflow/releases/latest') &&
+        !GitHubUpdateService.isAllowedUpdateUrl('https://github.com.evil.com/a.apk') &&
+        !GitHubUpdateService.isAllowedUpdateUrl('https://evil-githubusercontent.com/a.apk') &&
+        !GitHubUpdateService.isAllowedUpdateUrl('javascript:alert(1)') &&
+        !GitHubUpdateService.isAllowedUpdateUrl(''),
+    'Suite 44 Check 6: isAllowedUpdateUrl rejects insecure or untrusted URLs',
+  );
+
+  // Check 7: Filename sanitization blocks traversal and preserves .apk extension
+  final s44Sanitized1 =
+      GitHubUpdateService.sanitizeApkFileName('../../etc/passwd');
+  final s44Sanitized2 =
+      GitHubUpdateService.sanitizeApkFileName('app-arm64-v8a release?.apk');
+  expect(
+    !s44Sanitized1.contains('..') &&
+        !s44Sanitized1.contains('/') &&
+        s44Sanitized1.endsWith('.apk') &&
+        s44Sanitized2 == 'app-arm64-v8a_release_.apk',
+    'Suite 44 Check 7: sanitizeApkFileName prevents path traversal and enforces .apk extension',
+  );
+
+  // Check 8: SHA-256 digest normalization
+  const s44ValidHex =
+      'f0d906e2b1dfe1c9c692a916d81e187cfe3e61ac9563461992e9e5ba05dc91fd';
+  expect(
+    GitHubUpdateService.normalizeSha256Digest('sha256:${s44ValidHex.toUpperCase()}') ==
+            s44ValidHex &&
+        GitHubUpdateService.normalizeSha256Digest(s44ValidHex) == s44ValidHex &&
+        GitHubUpdateService.normalizeSha256Digest('sha256:short') == null &&
+        GitHubUpdateService.normalizeSha256Digest(null) == null,
+    'Suite 44 Check 8: normalizeSha256Digest normalizes valid digests and rejects invalid ones',
+  );
+
+  // Check 9: formatBytes formats B, KB, MB, and GB cleanly
+  expect(
+    GitHubUpdateService.formatBytes(0) == '0 B' &&
+        GitHubUpdateService.formatBytes(2048) == '2 KB' &&
+        GitHubUpdateService.formatBytes(26110641) == '24.9 MB' &&
+        GitHubUpdateService.formatBytes(1073741824) == '1.00 GB',
+    'Suite 44 Check 9: formatBytes produces human-readable file sizes',
+  );
+
+  // Check 10: ABI selection matches priority order and falls back to universal APK
+  const s44SplitAssets = [
+    UpdateAsset(
+      name: 'app-armeabi-v7a-release.apk',
+      downloadUrl: 'https://github.com/sherdin82-sys/noteflow/releases/download/v1.9.0/app-armeabi-v7a-release.apk',
+      sizeBytes: 24000000,
+      abi: 'armeabi-v7a',
+    ),
+    UpdateAsset(
+      name: 'app-arm64-v8a-release.apk',
+      downloadUrl: 'https://github.com/sherdin82-sys/noteflow/releases/download/v1.9.0/app-arm64-v8a-release.apk',
+      sizeBytes: 26000000,
+      abi: 'arm64-v8a',
+    ),
+    UpdateAsset(
+      name: 'app-x86_64-release.apk',
+      downloadUrl: 'https://github.com/sherdin82-sys/noteflow/releases/download/v1.9.0/app-x86_64-release.apk',
+      sizeBytes: 27000000,
+      abi: 'x86_64',
+    ),
+  ];
+  expect(
+    GitHubUpdateService.selectBestApkAsset(
+            s44SplitAssets, ['arm64-v8a', 'armeabi-v7a'])?.name ==
+        'app-arm64-v8a-release.apk' &&
+        GitHubUpdateService.selectBestApkAsset(s44SplitAssets, ['x86_64'])?.name ==
+            'app-x86_64-release.apk' &&
+        GitHubUpdateService.selectBestApkAsset(s44SplitAssets, ['mips']) == null &&
+        GitHubUpdateService.selectBestApkAsset(
+              const [
+                UpdateAsset(
+                  name: 'app-release.apk',
+                  downloadUrl: 'https://github.com/sherdin82-sys/noteflow/releases/download/v1.9.0/app-release.apk',
+                  sizeBytes: 40000000,
+                ),
+              ],
+              ['arm64-v8a'],
+            )?.name ==
+            'app-release.apk',
+    'Suite 44 Check 10: selectBestApkAsset selects matching ABI and falls back to universal APK',
+  );
+
+  // Check 11: parseLatestReleaseJson detects newer version, selects ABI APK, extracts digest
+  final s44ReleaseJson = jsonEncode({
+    'tag_name': 'v1.9.0',
+    'name': 'NoteFlow v1.9.0',
+    'body': '- Added forced GitHub update check\n- Stability improvements',
+    'draft': false,
+    'prerelease': false,
+    'html_url': 'https://github.com/sherdin82-sys/noteflow/releases/tag/v1.9.0',
+    'published_at': '2026-12-21T10:00:00Z',
+    'assets': [
+      {
+        'name': 'app-armeabi-v7a-release.apk',
+        'browser_download_url':
+            'https://github.com/sherdin82-sys/noteflow/releases/download/v1.9.0/app-armeabi-v7a-release.apk',
+        'size': 24781851,
+        'content_type': 'application/vnd.android.package-archive',
+        'digest': 'sha256:8e81a1f8fb94ac4d1dd9c4a96ce6ddf840727d3a1aeef7b1c37747fc49b6ba04',
+      },
+      {
+        'name': 'app-arm64-v8a-release.apk',
+        'browser_download_url':
+            'https://github.com/sherdin82-sys/noteflow/releases/download/v1.9.0/app-arm64-v8a-release.apk',
+        'size': 26110641,
+        'content_type': 'application/vnd.android.package-archive',
+        'digest': 'sha256:$s44ValidHex',
+      },
+      {
+        'name': 'app-x86_64-release.apk',
+        'browser_download_url': 'https://evil.example.com/app-x86_64-release.apk',
+        'size': 27510392,
+      },
+    ],
+  });
+
+  final s44ParsedNew = GitHubUpdateService.parseLatestReleaseJson(
+    jsonBody: s44ReleaseJson,
+    currentVersion: '1.8.1',
+    supportedAbis: const ['arm64-v8a', 'armeabi-v7a'],
+  );
+  expect(
+    s44ParsedNew.status == UpdateCheckStatus.updateAvailable &&
+        s44ParsedNew.isUpdateAvailable &&
+        s44ParsedNew.updateInfo!.latestVersion == '1.9.0' &&
+        s44ParsedNew.updateInfo!.selectedAsset?.name == 'app-arm64-v8a-release.apk' &&
+        s44ParsedNew.updateInfo!.selectedAsset?.sha256Digest == s44ValidHex,
+    'Suite 44 Check 11: parseLatestReleaseJson detects newer release and extracts matching APK + SHA-256',
+  );
+
+  // Check 12: Untrusted asset URLs are filtered out during release parsing
+  final s44ParsedUntrustedOnly = GitHubUpdateService.parseLatestReleaseJson(
+    jsonBody: s44ReleaseJson,
+    currentVersion: '1.8.1',
+    supportedAbis: const ['x86_64'],
+  );
+  expect(
+    s44ParsedUntrustedOnly.isUpdateAvailable &&
+        s44ParsedUntrustedOnly.updateInfo!.selectedAsset == null,
+    'Suite 44 Check 12: parseLatestReleaseJson strips non-GitHub APK asset URLs',
+  );
+
+  // Check 13: Same or newer installed version reports upToDate
+  final s44ParsedUpToDate = GitHubUpdateService.parseLatestReleaseJson(
+    jsonBody: s44ReleaseJson,
+    currentVersion: '1.9.0',
+    supportedAbis: const ['arm64-v8a'],
+  );
+  final s44ParsedAhead = GitHubUpdateService.parseLatestReleaseJson(
+    jsonBody: s44ReleaseJson,
+    currentVersion: '2.0.0',
+    supportedAbis: const ['arm64-v8a'],
+  );
+  expect(
+    s44ParsedUpToDate.status == UpdateCheckStatus.upToDate &&
+        !s44ParsedUpToDate.isUpdateAvailable &&
+        s44ParsedAhead.status == UpdateCheckStatus.upToDate,
+    'Suite 44 Check 13: Equal or newer installed version reports upToDate',
+  );
+
+  // Check 14: Draft, prerelease, and malformed JSON fail safely as errors
+  final s44DraftRes = GitHubUpdateService.parseLatestReleaseJson(
+    jsonBody: jsonEncode({'tag_name': 'v2.0.0', 'draft': true, 'prerelease': false}),
+    currentVersion: '1.8.1',
+    supportedAbis: const ['arm64-v8a'],
+  );
+  final s44PreRes = GitHubUpdateService.parseLatestReleaseJson(
+    jsonBody: jsonEncode({'tag_name': 'v2.0.0', 'draft': false, 'prerelease': true}),
+    currentVersion: '1.8.1',
+    supportedAbis: const ['arm64-v8a'],
+  );
+  final s44BadJsonRes = GitHubUpdateService.parseLatestReleaseJson(
+    jsonBody: '{not valid json',
+    currentVersion: '1.8.1',
+    supportedAbis: const ['arm64-v8a'],
+  );
+  expect(
+    s44DraftRes.status == UpdateCheckStatus.error &&
+        s44PreRes.status == UpdateCheckStatus.error &&
+        s44BadJsonRes.status == UpdateCheckStatus.error,
+    'Suite 44 Check 14: Draft, prerelease, and malformed responses return error without blocking',
+  );
+
+  // Checks 15-20: Live HTTP tests against a local HttpServer
+  final s44TempDir =
+      Directory.systemTemp.createTempSync('noteflow_suite44_test_');
+  final s44Server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  final s44PayloadBytes = List<int>.generate(4096, (i) => i % 256);
+  final s44BaseUrl = 'http://127.0.0.1:${s44Server.port}';
+  final s44LocalValidator = (String u) => u.startsWith(s44BaseUrl);
+
+  s44Server.listen((req) async {
+    if (req.uri.path == '/releases/latest') {
+      req.response
+        ..statusCode = HttpStatus.ok
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode({
+          'tag_name': 'v1.9.0',
+          'name': 'v1.9.0',
+          'body': 'Local test release',
+          'draft': false,
+          'prerelease': false,
+          'html_url': '$s44BaseUrl/releases/tag/v1.9.0',
+          'assets': [
+            {
+              'name': 'app-arm64-v8a-release.apk',
+              'browser_download_url': '$s44BaseUrl/download/start',
+              'size': s44PayloadBytes.length,
+            },
+          ],
+        }));
+      await req.response.close();
+    } else if (req.uri.path == '/releases/404') {
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    } else if (req.uri.path == '/releases/ratelimit') {
+      req.response
+        ..statusCode = HttpStatus.forbidden
+        ..headers.set('x-ratelimit-remaining', '0');
+      await req.response.close();
+    } else if (req.uri.path == '/download/start') {
+      req.response
+        ..statusCode = HttpStatus.found
+        ..headers.set(HttpHeaders.locationHeader, '/download/final.apk');
+      await req.response.close();
+    } else if (req.uri.path == '/download/final.apk') {
+      req.response
+        ..statusCode = HttpStatus.ok
+        ..headers.contentLength = s44PayloadBytes.length
+        ..add(s44PayloadBytes);
+      await req.response.close();
+    } else if (req.uri.path == '/download/bad-redirect') {
+      req.response
+        ..statusCode = HttpStatus.found
+        ..headers.set(HttpHeaders.locationHeader, 'https://evil.example.com/fake.apk');
+      await req.response.close();
+    } else {
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    }
+  });
+
+  try {
+    // Check 15: checkForUpdate parses live 200 OK release JSON
+    final s44LiveCheck = await GitHubUpdateService(
+      apiUrl: '$s44BaseUrl/releases/latest',
+    ).checkForUpdate(
+      currentVersion: '1.8.1',
+      supportedAbis: const ['arm64-v8a'],
+      urlValidator: s44LocalValidator,
+    );
+    expect(
+      s44LiveCheck.isUpdateAvailable &&
+          s44LiveCheck.updateInfo!.latestVersion == '1.9.0',
+      'Suite 44 Check 15: checkForUpdate detects newer release from HTTP 200 JSON',
+    );
+
+    // Check 16: checkForUpdate handles 404 gracefully
+    final s44Check404 = await GitHubUpdateService(
+      apiUrl: '$s44BaseUrl/releases/404',
+    ).checkForUpdate(
+      currentVersion: '1.8.1',
+      urlValidator: s44LocalValidator,
+    );
+    expect(
+      s44Check404.status == UpdateCheckStatus.error &&
+          (s44Check404.errorMessage ?? '').contains('No published releases'),
+      'Suite 44 Check 16: checkForUpdate handles HTTP 404 gracefully',
+    );
+
+    // Check 17: checkForUpdate detects GitHub rate limit (403 with remaining=0)
+    final s44Check403 = await GitHubUpdateService(
+      apiUrl: '$s44BaseUrl/releases/ratelimit',
+    ).checkForUpdate(
+      currentVersion: '1.8.1',
+      urlValidator: s44LocalValidator,
+    );
+    expect(
+      s44Check403.status == UpdateCheckStatus.error &&
+          (s44Check403.errorMessage ?? '').toLowerCase().contains('rate limit'),
+      'Suite 44 Check 17: checkForUpdate surfaces friendly rate-limit error',
+    );
+
+    // Check 18: downloadApk follows validated redirect, reports progress, and writes final APK
+    var s44SawFinalProgress = false;
+    final s44DownloadedPath = await const GitHubUpdateService().downloadApk(
+      asset: s44LiveCheck.updateInfo!.selectedAsset!,
+      destinationDir: s44TempDir.path,
+      userAgentVersion: '1.8.1',
+      urlValidator: s44LocalValidator,
+      onProgress: (received, total) {
+        if (received == s44PayloadBytes.length &&
+            total == s44PayloadBytes.length) {
+          s44SawFinalProgress = true;
+        }
+      },
+    );
+    final s44SavedBytes = File(s44DownloadedPath).readAsBytesSync();
+    expect(
+      s44SawFinalProgress &&
+          s44SavedBytes.length == s44PayloadBytes.length &&
+          !File('$s44DownloadedPath.part').existsSync(),
+      'Suite 44 Check 18: downloadApk streams across redirect, reports progress, and cleans up .part file',
+    );
+
+    // Check 19: downloadApk blocks redirect to untrusted external host
+    var s44BlockedBadRedirect = false;
+    try {
+      await const GitHubUpdateService().downloadApk(
+        asset: UpdateAsset(
+          name: 'app-arm64-v8a-release.apk',
+          downloadUrl: '$s44BaseUrl/download/bad-redirect',
+          sizeBytes: 100,
+          abi: 'arm64-v8a',
+        ),
+        destinationDir: s44TempDir.path,
+        userAgentVersion: '1.8.1',
+        urlValidator: s44LocalValidator,
+      );
+    } on HttpException {
+      s44BlockedBadRedirect = true;
+    }
+    expect(
+      s44BlockedBadRedirect,
+      'Suite 44 Check 19: downloadApk rejects redirects to untrusted hosts',
+    );
+
+    // Check 20: downloadApk cancellation aborts cleanly and deletes temp .part file
+    var s44CancelledProperly = false;
+    final s44CancelDir = '${s44TempDir.path}/cancel_case';
+    try {
+      await const GitHubUpdateService().downloadApk(
+        asset: UpdateAsset(
+          name: 'app-arm64-v8a-release.apk',
+          downloadUrl: '$s44BaseUrl/download/final.apk',
+          sizeBytes: s44PayloadBytes.length,
+          abi: 'arm64-v8a',
+        ),
+        destinationDir: s44CancelDir,
+        userAgentVersion: '1.8.1',
+        urlValidator: s44LocalValidator,
+        isCancelled: () => true,
+      );
+    } on UpdateDownloadCancelledException {
+      s44CancelledProperly = true;
+    }
+    expect(
+      s44CancelledProperly &&
+          !File('$s44CancelDir/app-arm64-v8a-release.apk').existsSync() &&
+          !File('$s44CancelDir/app-arm64-v8a-release.apk.part').existsSync(),
+      'Suite 44 Check 20: downloadApk cancels cleanly without leaving partial APK files',
+    );
+
+    stdout.writeln('Suite 44 passed successfully! ✓ (20/20 Acceptance Checks)');
+  } finally {
+    await s44Server.close(force: true);
+    try {
+      s44TempDir.deleteSync(recursive: true);
+    } catch (_) {}
+  }
+
+  stdout.writeln(
+      'ALL NOTEFLOW TESTS PASSED! (712/712 Assertions across 44 Suites) ✓');
 }
 
 enum _TestPlaybackStatus { idle, loading, playing, paused, completed, error }

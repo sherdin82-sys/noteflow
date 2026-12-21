@@ -12,6 +12,7 @@ import 'core/database/local_note_repository.dart';
 import 'features/reminders/services/reminder_native_bridge.dart';
 import 'features/reminders/services/reminder_service.dart';
 import 'features/reminders/services/reminder_action_coordinator.dart';
+import 'features/updates/presentation/update_gate.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -47,6 +48,9 @@ void main() async {
 }
 
 class NoteFlowApp extends ConsumerWidget {
+  static final GlobalKey<NavigatorState> _navigatorKey =
+      GlobalKey<NavigatorState>();
+
   const NoteFlowApp({super.key});
 
   @override
@@ -54,6 +58,7 @@ class NoteFlowApp extends ConsumerWidget {
     final themeMode = ref.watch(themeModeProvider);
 
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'NoteFlow',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
@@ -66,6 +71,12 @@ class NoteFlowApp extends ConsumerWidget {
         FlutterQuillLocalizations.delegate,
       ],
       supportedLocales: FlutterQuillLocalizations.supportedLocales,
+      builder: (context, child) {
+        return UpdateGate(
+          navigatorKey: _navigatorKey,
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       home: const HomeScreen(),
     );
   }
