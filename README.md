@@ -16,7 +16,7 @@ NoteFlow brings rich-text notes, checklists, voice recordings, attachments, remi
 ![Flutter](https://img.shields.io/badge/Flutter-%E2%89%A53.22-02569B?logo=flutter&logoColor=white)
 ![Dart](https://img.shields.io/badge/Dart-%E2%89%A53.3-0175C2?logo=dart&logoColor=white)
 ![Version](https://img.shields.io/badge/version-1.9.0-blue)
-![License](https://img.shields.io/badge/license-not_yet_specified-lightgrey)
+![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
 
@@ -347,4 +347,4 @@ Please preserve the offline-first data model, native reminder integration, backu
 
 ## License
 
-No `LICENSE` file is currently present in this repository. Until a license is added by the project owner, the source code should not be assumed to be available for redistribution, modification, or commercial use.
+This project is licensed under the **MIT License**. You may use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the software, subject to the conditions in the [`LICENSE`](LICENSE) file. The license includes the standard MIT warranty disclaimer and limitation of liability.
